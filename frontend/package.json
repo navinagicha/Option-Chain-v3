@@ -1,0 +1,23 @@
+{
+  "name": "option-chain-frontend",
+  "version": "1.0.0",
+  "description": "Option Chain Analysis Frontend",
+  "main": "index.html",
+  "scripts": {
+    "dev": "python -m http.server 8080 --directory public",
+    "serve": "python -m http.server 8080 --directory public",
+    "build": "echo 'Build complete'",
+    "start": "python -m http.server 8080 --directory public"
+  },
+  "dependencies": {},
+  "devDependencies": {},
+  "keywords": [
+    "option-chain",
+    "trading",
+    "stock-market",
+    "greeks",
+    "nse"
+  ],
+  "author": "",
+  "license": "MIT"
+}

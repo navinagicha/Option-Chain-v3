@@ -1,0 +1,2 @@
+Reference/finvasia[[:space:]]tool/*.exe filter=lfs diff=lfs merge=lfs -text
+Reference/finvasia[[:space:]]tool/*.zip filter=lfs diff=lfs merge=lfs -text

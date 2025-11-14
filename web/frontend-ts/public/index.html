@@ -1,0 +1,485 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Option Chain</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; }
+    .row { display: flex; gap: 12px; margin-bottom: 12px; }
+    select, input { padding: 6px; }
+    table { border-collapse: collapse; width: 100%; font-size: 12px; }
+    th, td { border: 1px solid #ddd; padding: 4px; text-align: right; }
+    th { background: #f3f3f3; font-weight: 600; }
+    td:first-child, th:first-child { text-align: center; }
+    .atm { background: #2e84c6; color: #fff; }
+    .atm td { color: #fff !important; }
+    .summary { margin-top: 12px; font-weight: 600; }
+    .greeks-status { margin-left: 12px; font-size: 12px; }
+    .greeks-loading { color: #ff9800; }
+    .greeks-available { color: #4caf50; }
+    .greeks-unavailable { color: #f44336; }
+    .strike-column { font-weight: 600; background: #e3f2fd; }
+    .interpretation { white-space: nowrap; text-align: center; }
+    .interp-up { color: #155724; background: #d4edda; }
+    .interp-down { color: #721c24; background: #f8d7da; }
+  </style>
+</head>
+<body>
+  <h2>Option Chain</h2>
+  <div class="row">
+    <button id="doLogin">Login</button>
+    <span id="status">Disconnected</span>
+    <span id="user">User: -</span>
+    <span id="greeksStatus" class="greeks-status"></span>
+    <button id="refreshNow" style="margin-left: 12px;" disabled>Refresh Now</button>
+    <label>Exchange</label>
+    <select id="exchange">
+      <option value="NFO">NFO</option>
+      <option value="BFO">BFO</option>
+    </select>
+    <label>Symbol</label>
+    <select id="symbol"></select>
+    <label>Expiry</label>
+    <select id="expiry"></select>
+    <label>Strikes</label>
+    <input id="limitStrikes" type="number" min="10" max="100" value="50" />
+    <button id="load">Load</button>
+  </div>
+
+  <div class="summary" id="summary"></div>
+
+  <table id="chain">
+    <thead>
+      <tr>
+        <th>CE Delta</th>
+        <th>CE Gamma</th>
+        <th>CE Theta</th>
+        <th>CE Vega</th>
+        <th>CE Rho</th>
+        <th>CE OI</th>
+        <th>CE COI</th>
+        <th>CE Vol</th>
+        <th>CE IV</th>
+        <th>CE LTP</th>
+        <th>CE %</th>
+        <th>CE Bid</th>
+        <th>CE Ask</th>
+        <th>CE Sq1</th>
+        <th>CE Interpretation</th>
+        <th>Strike</th>
+        <th>PE Bid</th>
+        <th>PE Ask</th>
+        <th>PE Sp1</th>
+        <th>PE Sq1</th>
+        <th>PE %</th>
+        <th>PE LTP</th>
+        <th>PE IV</th>
+        <th>PE Vol</th>
+        <th>PE COI</th>
+        <th>PE OI</th>
+        <th>PE Rho</th>
+        <th>PE Vega</th>
+        <th>PE Theta</th>
+        <th>PE Gamma</th>
+        <th>PE Delta</th>
+        <th>PE Interpretation</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+
+  <script>
+    const exSel = document.getElementById('exchange');
+    const symSel = document.getElementById('symbol');
+    const expSel = document.getElementById('expiry');
+    const limitStrikesInput = document.getElementById('limitStrikes');
+    const loadBtn = document.getElementById('load');
+    const loginBtn = document.getElementById('doLogin');
+    const refreshBtn = document.getElementById('refreshNow');
+    const statusSpan = document.getElementById('status');
+    const chainBody = document.querySelector('#chain tbody');
+    const summaryDiv = document.getElementById('summary');
+    const userSpan = document.getElementById('user');
+    let refreshInterval = null;
+    let lastRefreshTime = null;
+    let consecutiveErrors = 0;
+    let currentRefreshRate = 1000;
+    const REFRESH_INTERVAL_MS = 1000;
+    const FALLBACK_REFRESH_MS = 5000;
+    const MAX_CONSECUTIVE_ERRORS = 5;
+    function val(x) { 
+      if (x === null || x === undefined || x === '') return '-';
+      if (typeof x === 'number') {
+        if (Math.abs(x) >= 100) return x.toFixed(1);
+        if (Math.abs(x) >= 10) return x.toFixed(2);
+        if (Math.abs(x) >= 1) return x.toFixed(3);
+        return x.toFixed(4);
+      }
+      return x;
+    }
+    function formatGreek(x, greekType) {
+      if (x === null || x === undefined || x === '' || x === 0) {
+        return '<span style="color: #ccc; font-style: italic;">-</span>';
+      }
+      const formatted = val(x);
+      let color = '#333';
+      if (greekType === 'delta') {
+        color = x > 0 ? '#2e7d32' : '#c62828';
+      } else if (greekType === 'gamma') {
+        color = '#1565c0';
+      } else if (greekType === 'theta') {
+        color = x < 0 ? '#c62828' : '#2e7d32';
+      } else if (greekType === 'vega') {
+        color = '#6a1b9a';
+      } else if (greekType === 'rho') {
+        color = '#ef6c00';
+      } else if (greekType === 'iv') {
+        color = x > 20 ? '#c62828' : (x > 15 ? '#f57c00' : '#2e7d32');
+      }
+      return `<span style="color: ${color}; font-weight: 500;">${formatted}</span>`;
+    }
+    function computeInterpretationLabel(pc, coi) {
+      const priceUp = typeof pc === 'number' ? pc > 0 : (parseFloat(pc) || 0) > 0;
+      const oiUp = typeof coi === 'number' ? coi > 0 : (parseFloat(coi) || 0) > 0;
+      if (priceUp && oiUp) return 'Long Buildup';
+      if (priceUp && !oiUp) return 'Short Covering';
+      if (!priceUp && oiUp) return 'Short Buildup';
+      return 'Long Liquidation';
+    }
+    function renderInterpretationCE(r) {
+      const label = computeInterpretationLabel(r.CE_pc, r.CE_coi);
+      const trendUp = (label === 'Long Buildup' || label === 'Short Covering');
+      const cls = trendUp ? 'interp-up' : 'interp-down';
+      const arrow = trendUp ? '↑' : '↓';
+      return `<td class="interpretation ${cls}"><span>${arrow} ${label}</span></td>`;
+    }
+    function renderInterpretationPE(r) {
+      const label = computeInterpretationLabel(r.PE_pc, r.PE_coi);
+      const trendUp = (label === 'Short Buildup' || label === 'Long Liquidation');
+      const cls = trendUp ? 'interp-up' : 'interp-down';
+      const arrow = trendUp ? '↑' : '↓';
+      return `<td class="interpretation ${cls}"><span>${arrow} ${label}</span></td>`;
+    }
+    async function fetchJSON(url, options = {}) {
+      const apiUrl = url.startsWith('/api/') ? `http://127.0.0.1:8000${url}` : url;
+      const res = await fetch(apiUrl, options);
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
+    }
+    async function loadSymbols() {
+      const ex = exSel.value;
+      const data = await fetchJSON(`/api/symbols?exchange=${ex}`);
+      symSel.innerHTML = '';
+      data.symbols.forEach(s => {
+        const opt = document.createElement('option');
+        opt.value = s; opt.textContent = s; symSel.appendChild(opt);
+      });
+      await loadExpiries();
+    }
+    async function loadExpiries() {
+      const ex = exSel.value;
+      const sym = symSel.value;
+      if (!sym) return;
+      const data = await fetchJSON(`/api/expiries?exchange=${ex}&symbol=${encodeURIComponent(sym)}`);
+      expSel.innerHTML = '';
+      data.expiries.forEach(e => {
+        const opt = document.createElement('option');
+        opt.value = e; opt.textContent = e; expSel.appendChild(opt);
+      });
+    }
+    function isMarketOpen() {
+      const now = new Date();
+      const day = now.getDay();
+      const hour = now.getHours();
+      const minute = now.getMinutes();
+      if (day >= 1 && day <= 5) {
+        const marketOpen = hour * 60 + minute >= 9 * 60 + 15;
+        const marketClose = hour * 60 + minute <= 15 * 60 + 30;
+        return marketOpen && marketClose;
+      }
+      return false;
+    }
+    function adjustRefreshRate(success) {
+      if (success) {
+        currentRefreshRate = REFRESH_INTERVAL_MS;
+        console.log('Using fast refresh rate: 1 second');
+      } else {
+        currentRefreshRate = FALLBACK_REFRESH_MS;
+        console.log('Using fallback refresh rate: 5 seconds');
+      }
+    }
+    function startAutoRefresh() {
+      stopAutoRefresh();
+      consecutiveErrors = 0;
+      currentRefreshRate = REFRESH_INTERVAL_MS;
+      if (exSel.value && symSel.value && expSel.value) {
+        console.log('Starting auto-refresh with 1-second interval (matching original Finvasia)');
+        refreshBtn.disabled = false;
+        function scheduleNextRefresh() {
+          refreshInterval = setTimeout(async () => {
+            if (!isMarketOpen()) {
+              console.log('Market is closed, skipping refresh');
+              const statusDiv = document.getElementById('refreshStatus');
+              if (statusDiv) {
+                statusDiv.textContent = 'Market Closed - Auto-refresh paused';
+                statusDiv.style.color = '#ff9800';
+              }
+              scheduleNextRefresh();
+              return;
+            }
+            try {
+              const now = new Date();
+              console.log(`Auto-refreshing at ${now.toLocaleTimeString()}`);
+              await loadChain();
+              lastRefreshTime = now;
+              consecutiveErrors = 0;
+              adjustRefreshRate(true);
+            } catch (error) {
+              console.error('Auto-refresh error:', error);
+              consecutiveErrors++;
+              adjustRefreshRate(false);
+              if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
+                console.error('Too many consecutive errors, stopping auto-refresh');
+                stopAutoRefresh();
+                alert('Auto-refresh stopped due to repeated errors. Please check your connection and try again.');
+                return;
+              }
+            }
+            scheduleNextRefresh();
+          }, currentRefreshRate);
+        }
+        scheduleNextRefresh();
+        loadChain().catch(console.error);
+      }
+    }
+    function stopAutoRefresh() {
+      if (refreshInterval) {
+        console.log('Stopping auto-refresh');
+        clearInterval(refreshInterval);
+        refreshInterval = null;
+        refreshBtn.disabled = true;
+        consecutiveErrors = 0;
+      }
+      updateRefreshStatus();
+    }
+    function updateRefreshStatus() {
+      const statusDiv = document.getElementById('refreshStatus');
+      if (!statusDiv) {
+        const newStatusDiv = document.createElement('div');
+        newStatusDiv.id = 'refreshStatus';
+        newStatusDiv.style.cssText = 'margin-left: 12px; font-size: 12px; color: #666;';
+        document.querySelector('.row').appendChild(newStatusDiv);
+      }
+      const statusDivUpdated = document.getElementById('refreshStatus');
+      const marketOpen = isMarketOpen();
+      const refreshRate = currentRefreshRate / 1000;
+      if (refreshInterval && lastRefreshTime) {
+        const timeSinceLastRefresh = Math.floor((Date.now() - lastRefreshTime.getTime()) / 1000);
+        const timeUntilNext = Math.max(0, refreshRate - timeSinceLastRefresh);
+        if (marketOpen) {
+          statusDivUpdated.textContent = `Auto-refresh: ON (${timeUntilNext}s, ${refreshRate}s rate) | Market: OPEN`;
+          statusDivUpdated.style.color = '#4caf50';
+        } else {
+          statusDivUpdated.textContent = `Auto-refresh: ON (${timeUntilNext}s, ${refreshRate}s rate) | Market: CLOSED`;
+          statusDivUpdated.style.color = '#ff9800';
+        }
+      } else if (refreshInterval) {
+        if (marketOpen) {
+          statusDivUpdated.textContent = `Auto-refresh: ON (starting..., ${refreshRate}s rate) | Market: OPEN`;
+          statusDivUpdated.style.color = '#ff9800';
+        } else {
+          statusDivUpdated.textContent = `Auto-refresh: ON (starting..., ${refreshRate}s rate) | Market: CLOSED`;
+          statusDivUpdated.style.color = '#ff9800';
+        }
+      } else {
+        if (marketOpen) {
+          statusDivUpdated.textContent = 'Auto-refresh: OFF | Market: OPEN';
+          statusDivUpdated.style.color = '#f44336';
+        } else {
+          statusDivUpdated.textContent = 'Auto-refresh: OFF | Market: CLOSED';
+          statusDivUpdated.style.color = '#666';
+        }
+      }
+    }
+    async function loadChain() {
+      const ex = exSel.value;
+      const sym = symSel.value;
+      const exp = expSel.value;
+      const n = parseInt(limitStrikesInput.value, 10) || 50;
+      const greeksStatus = document.getElementById('greeksStatus');
+      greeksStatus.innerHTML = '<span class="greeks-loading">Calculating Greeks...</span>';
+      try {
+        const data = await fetchJSON(`/api/option-chain?exchange=${ex}&symbol=${encodeURIComponent(sym)}&expiry=${exp}&limitStrikes=${n}`);
+        const rows = data.data;
+        chainBody.innerHTML = '';
+        const hasGreeks = rows.some(r => r.CE_Delta !== null && r.CE_Delta !== undefined && r.CE_Delta !== '');
+        if (hasGreeks) {
+          greeksStatus.innerHTML = '<span class="greeks-available">Greeks Available</span>';
+        } else {
+          greeksStatus.innerHTML = '<span class="greeks-unavailable">Greeks Unavailable</span>';
+        }
+        console.log(`Loaded ${rows.length} strikes with Greeks: ${hasGreeks}`);
+        if (hasGreeks && rows.length > 0) {
+          console.log(`Sample ATM Greeks - CE_Delta: ${rows[Math.floor(rows.length/2)].CE_Delta}, PE_Delta: ${rows[Math.floor(rows.length/2)].PE_Delta}`);
+        }
+        let atmIndex = -1;
+        let minDiff = Number.MAX_VALUE;
+        rows.forEach((r, i) => {
+          const diff = Math.abs(r.strike - (data.summary.Spot_LTP || r.strike));
+          if (diff < minDiff) { minDiff = diff; atmIndex = i; }
+        });
+        rows.forEach((r, i) => {
+          const tr = document.createElement('tr');
+          if (i === atmIndex) tr.className = 'atm';
+          tr.innerHTML = `
+            <td>${formatGreek(r.CE_Delta, 'delta')}</td>
+            <td>${formatGreek(r.CE_Gamma, 'gamma')}</td>
+            <td>${formatGreek(r.CE_Theta, 'theta')}</td>
+            <td>${formatGreek(r.CE_Vega, 'vega')}</td>
+            <td>${formatGreek(r.CE_Rho, 'rho')}</td>
+            <td>${val(r.CE_oi)}</td>
+            <td>${val(r.CE_coi)}</td>
+            <td>${val(r.CE_v)}</td>
+            <td>${formatGreek(r.CE_IV, 'iv')}</td>
+            <td>${val(r.CE_lp)}</td>
+            <td>${val(r.CE_pc)}</td>
+            <td>${val(r.CE_bp1)}</td>
+            <td>${val(r.CE_sp1)}</td>
+            <td>${val(r.CE_sq1)}</td>
+            ${renderInterpretationCE(r)}
+            <td class="strike-column">${val(r.strike)}</td>
+            <td>${val(r.PE_bp1)}</td>
+            <td>${val(r.PE_sp1)}</td>
+            <td>${val(r.PE_sp1)}</td>
+            <td>${val(r.PE_sq1)}</td>
+            <td>${val(r.PE_pc)}</td>
+            <td>${val(r.PE_lp)}</td>
+            <td>${formatGreek(r.PE_IV, 'iv')}</td>
+            <td>${val(r.PE_v)}</td>
+            <td>${val(r.PE_coi)}</td>
+            <td>${val(r.PE_oi)}</td>
+            <td>${formatGreek(r.PE_Rho, 'rho')}</td>
+            <td>${formatGreek(r.PE_Vega, 'vega')}</td>
+            <td>${formatGreek(r.PE_Theta, 'theta')}</td>
+            <td>${formatGreek(r.PE_Gamma, 'gamma')}</td>
+            <td>${formatGreek(r.PE_Delta, 'delta')}</td>
+            ${renderInterpretationPE(r)}
+          `;
+          chainBody.appendChild(tr);
+        });
+        summaryDiv.textContent = `Spot: ${data.summary.Spot_LTP || '-'} | Fut: ${data.summary.Future_LTP || '-'} | OI CE: ${data.summary.Total_OI_CE} | OI PE: ${data.summary.Total_OI_PE}`;
+        updateRefreshStatus();
+      } catch (error) {
+        greeksStatus.innerHTML = '<span class="greeks-unavailable">Error loading Greeks</span>';
+        console.error('Error loading option chain:', error);
+        alert('Error loading option chain: ' + error.message);
+        throw error;
+      }
+    }
+    async function updateStatus() {
+      try {
+        const s = await fetchJSON('/api/status');
+        statusSpan.textContent = s.connected ? 'Connected' : 'Disconnected';
+        if (s.connected && s.user) {
+          const u = s.user;
+          userSpan.textContent = `User: ${u.user_id || '-'} | ${u.user_name || '-'} | ${u.email || '-'}`;
+        } else {
+          userSpan.textContent = 'User: -';
+        }
+        return s.connected;
+      } catch (e) {
+        statusSpan.textContent = 'Disconnected';
+        userSpan.textContent = 'User: -';
+        return false;
+      }
+    }
+    async function doLogin() {
+      try {
+        const body = await fetchJSON('/api/login', { method: 'POST' });
+        await updateStatus();
+        if (body && body.user) {
+          const u = body.user;
+          userSpan.textContent = `User: ${u.user_id || '-'} | ${u.user_name || '-'} | ${u.email || '-'}`;
+        }
+      } catch (e) {
+        await updateStatus();
+        return;
+      }
+      exSel.value = 'NFO';
+      await loadSymbols();
+      const options = Array.from(symSel.options).map(o => o.value);
+      if (options.includes('NIFTY')) {
+        symSel.value = 'NIFTY';
+      }
+      await loadExpiries();
+      const weeklyWeekday = 1;
+      let selected = null;
+      for (const e of Array.from(expSel.options).map(o => o.value)) {
+        const d = new Date(e);
+        if (d.getDay() === weeklyWeekday) { selected = e; break; }
+      }
+      expSel.value = selected || expSel.value;
+      await loadChain();
+    }
+    exSel.addEventListener('change', () => {
+      stopAutoRefresh();
+      loadSymbols();
+    });
+    symSel.addEventListener('change', () => {
+      stopAutoRefresh();
+      loadExpiries();
+    });
+    expSel.addEventListener('change', () => {
+      stopAutoRefresh();
+      startAutoRefresh();
+    });
+    loadBtn.addEventListener('click', () => {
+      stopAutoRefresh();
+      loadChain().then(() => {
+        startAutoRefresh();
+      }).catch(console.error);
+    });
+    loginBtn.addEventListener('click', doLogin);
+    refreshBtn.addEventListener('click', async () => {
+      if (exSel.value && symSel.value && expSel.value) {
+        refreshBtn.disabled = true;
+        refreshBtn.textContent = 'Refreshing...';
+        try {
+          await loadChain();
+          lastRefreshTime = new Date();
+          consecutiveErrors = 0;
+          adjustRefreshRate(true);
+        } catch (error) {
+          console.error('Manual refresh error:', error);
+          adjustRefreshRate(false);
+          alert('Refresh failed: ' + error.message);
+        } finally {
+          refreshBtn.textContent = 'Refresh Now';
+          refreshBtn.disabled = false;
+          updateRefreshStatus();
+        }
+      }
+    });
+    updateStatus().then(async connected => {
+      if (connected) {
+        exSel.value = 'NFO';
+        await loadSymbols();
+        const options = Array.from(symSel.options).map(o => o.value);
+        if (options.includes('NIFTY')) symSel.value = 'NIFTY';
+        await loadExpiries();
+        const weeklyWeekday = 1;
+        let selected = null;
+        for (const e of Array.from(expSel.options).map(o => o.value)) {
+          const d = new Date(e);
+          if (d.getDay() === weeklyWeekday) { selected = e; break; }
+        }
+        if (selected) expSel.value = selected;
+        await loadChain();
+        startAutoRefresh();
+      }
+    }).catch(console.error);
+    setInterval(updateRefreshStatus, 1000);
+  </script>
+</body>
+</html>

@@ -1,0 +1,38 @@
+{
+  "name": "frontend-ts",
+  "version": "1.0.0",
+  "description": "This project hosts a parallel TypeScript implementation of the Option Chain frontend, fully isolated from the original HTML/JS UI.",
+  "main": "public/dist/main.js",
+  "directories": {
+    "doc": "docs",
+    "test": "tests"
+  },
+  "scripts": {
+    "dev": "npm run serve",
+    "build": "tsc -p .",
+    "watch": "tsc -w",
+    "serve": "python -m http.server 8081 --directory public",
+    "lint": "eslint \"src/**/*.ts\"",
+    "format": "prettier --write .",
+    "test": "vitest run"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.1",
+    "@types/react": "^19.2.4",
+    "@types/react-dom": "^19.2.3",
+    "@typescript-eslint/eslint-plugin": "^8.46.4",
+    "@typescript-eslint/parser": "^8.46.4",
+    "eslint": "^9.39.1",
+    "eslint-config-prettier": "^10.1.8",
+    "prettier": "^3.6.2",
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.9"
+  }
+}

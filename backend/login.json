@@ -1,0 +1,8 @@
+{
+  "user_id": "FA55570",
+  "password": "*Navin@2510",
+  "totp_secret": "3GT7IZ53G6ZV4MU5F667FOQ6N4P5X2U2",
+  "vendor_code": "FA55570_U",
+  "api_secret": "6e37a89e4263758e65262e5e77cb2a0a",
+  "login_method": "New_Session"
+}
